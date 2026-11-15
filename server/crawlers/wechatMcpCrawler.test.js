@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolvePerFeedLimit, resolveLookbackHours } from "./wechatMcpCrawler.js";
+import { resolvePerFeedLimit, resolveLookbackHours, filterOwnedFeeds, parseAddedFeedId } from "./wechatMcpCrawler.js";
 
 describe("resolvePerFeedLimit", () => {
   const base = { articleLimit: 20, feedCount: 25 };
@@ -55,5 +55,47 @@ describe("resolveLookbackHours", () => {
     expect(resolveLookbackHours(undefined)).toBe(720);
     expect(resolveLookbackHours(0)).toBe(720);
     expect(resolveLookbackHours(NaN)).toBe(720);
+  });
+});
+
+describe("filterOwnedFeeds", () => {
+  const feeds = [
+    { id: "1", name: "A" },
+    { id: "2", name: "B" },
+    { id: "3", name: "C" }
+  ];
+
+  it("未配置 ownedFeedIds 时返回全部（向后兼容）", () => {
+    expect(filterOwnedFeeds(feeds, undefined)).toEqual(feeds);
+    expect(filterOwnedFeeds(feeds, null)).toEqual(feeds);
+    expect(filterOwnedFeeds(feeds, "x")).toEqual(feeds);
+  });
+
+  it("空数组 = 一个都不抓（显式意图）", () => {
+    expect(filterOwnedFeeds(feeds, [])).toEqual([]);
+  });
+
+  it("只保留名单内的 feed", () => {
+    expect(filterOwnedFeeds(feeds, ["2"])).toEqual([{ id: "2", name: "B" }]);
+  });
+
+  it("名单里有但上游已删除的 feed 自动忽略", () => {
+    expect(filterOwnedFeeds(feeds, ["2", "999"])).toEqual([{ id: "2", name: "B" }]);
+  });
+
+  it("feedId 按字符串匹配（数字 id 也兼容）", () => {
+    expect(filterOwnedFeeds(feeds, [2])).toEqual([{ id: "2", name: "B" }]);
+  });
+});
+
+describe("parseAddedFeedId", () => {
+  it("从 MCP 文本中解析 feed id", () => {
+    expect(parseAddedFeedId("公众号已添加（feed id: 3099863021）。文章将由 wechat2rss 自动抓取")).toBe("3099863021");
+  });
+
+  it("没有 feed id 时返回空串", () => {
+    expect(parseAddedFeedId("公众号已添加")).toBe("");
+    expect(parseAddedFeedId("")).toBe("");
+    expect(parseAddedFeedId(null)).toBe("");
   });
 });

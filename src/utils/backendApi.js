@@ -277,4 +277,19 @@ export const backendApi = {
   updateIndustryCategory: (id, data) => request(`/industries/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteIndustryCategory: (id) => request(`/industries/${id}`, { method: "DELETE" }),
   suggestIndustryKeywords: (keyword) => request("/industries/suggest-keywords", { method: "POST", body: JSON.stringify({ keyword }) }),
+
+  // 微信公众号归属（共享 MCP 的白名单）
+  getWechatFeeds: (sourceId) => request(`/sources/${sourceId}/wechat-feeds`),
+  saveWechatFeeds: (sourceId, ownedFeedIds) => request(`/sources/${sourceId}/wechat-feeds`, {
+    method: "PUT",
+    body: JSON.stringify({ ownedFeedIds })
+  }),
+  addWechatFeed: (sourceId, wxsLink) => request(`/sources/${sourceId}/wechat-feeds/add`, {
+    method: "POST",
+    body: JSON.stringify({ wxsLink })
+  }),
+  deleteWechatFeed: (sourceId, feedId) => request(`/sources/${sourceId}/wechat-feeds/delete`, {
+    method: "POST",
+    body: JSON.stringify({ feedId })
+  })
 };

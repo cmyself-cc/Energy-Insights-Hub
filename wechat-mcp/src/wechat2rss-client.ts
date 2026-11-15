@@ -195,4 +195,23 @@ export class Wechat2RssClient {
   async refreshFeed(_feedId: string): Promise<void> {
     // no-op：wechat2rss 后台自动更新
   }
+
+  /**
+   * 删除订阅（/del/:id）。
+   * ⚠️ 全局操作：wechat2rss 的订阅只有一份，删除后所有共享它的调用方都受影响。
+   */
+  async deleteFeed(feedId: string): Promise<void> {
+    const res = await this.client.get(`/del/${feedId}?${this.authQuery()}`);
+    const err = res.data?.err;
+    if (err) throw new Error(`wechat2rss del failed: ${err}`);
+  }
+
+  /** 暂停/恢复爬取（/pause/:id?status=bool） */
+  async pauseFeed(feedId: string, paused: boolean): Promise<void> {
+    const res = await this.client.get(
+      `/pause/${feedId}?status=${paused ? 'true' : 'false'}&${this.authQuery()}`,
+    );
+    const err = res.data?.err;
+    if (err) throw new Error(`wechat2rss pause failed: ${err}`);
+  }
 }

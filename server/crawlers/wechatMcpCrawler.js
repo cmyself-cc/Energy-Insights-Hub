@@ -40,6 +40,18 @@ function parseConfig(source) {
   return config;
 }
 
+/**
+ * 按公众号归属名单过滤 MCP 返回的 feed 列表。
+ * - ownedFeedIds 缺失/非数组 → 返回全部（向后兼容，未配置时维持旧行为）
+ * - ownedFeedIds 是数组（含空数组）→ 只保留名单内的 feed；空数组 = 一个都不抓
+ * - 名单里有但上游已删除的 feed 自然被过滤掉（名单与上游求交集）
+ */
+export function filterOwnedFeeds(feeds, ownedFeedIds) {
+  if (!Array.isArray(ownedFeedIds)) return feeds;
+  const owned = new Set(ownedFeedIds.map(String));
+  return feeds.filter((f) => owned.has(String(f.id)));
+}
+
 function stripHtml(html) {
   if (!html) return "";
   const $ = cheerio.load(html);
@@ -250,6 +262,97 @@ async function fetchFullText(session, articleId, requestIdRef) {
   }
 }
 
+/**
+ * 列出 MCP 上游的全部公众号（[{ id, name }]），供配置页同步/归属勾选使用。
+ * 与 fetchArticles 共用同一段 SSE 会话逻辑，避免两处各写一遍。
+ */
+export async function listWechatFeeds(sseUrl) {
+  if (!sseUrl) {
+    throw new Error("wechat_mcp source requires an MCP SSE URL");
+  }
+  const session = await initializeSession(sseUrl);
+  const requestIdRef = { id: 10 };
+  try {
+    const feeds = await callTool(
+      session.postUrl,
+      session.reader,
+      session.decoder,
+      "list_wechat_feeds",
+      {},
+      requestIdRef.id++
+    );
+    return (Array.isArray(feeds) ? feeds : [])
+      .filter((f) => f && f.id)
+      .map((f) => ({
+        id: String(f.id),
+        name: (f.name || f.title || f.accountName || f.account || f.author || "").trim()
+      }));
+  } finally {
+    try {
+      await session.reader.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/** 从 MCP add_wechat_feed 的文本响应中解析 feedId */
+export function parseAddedFeedId(text) {
+  const m = String(text || "").match(/feed id:\s*([A-Za-z0-9_-]+)/);
+  return m ? m[1] : "";
+}
+
+/**
+ * 调任意 MCP 工具并返回文本结果。
+ * MCP 应用级错误（isError）也按异常抛出，调用方才能区分成功与失败。
+ */
+export async function invokeWechatMcpTool(sseUrl, name, args = {}) {
+  if (!sseUrl) {
+    throw new Error("wechat_mcp source requires an MCP SSE URL");
+  }
+  const session = await initializeSession(sseUrl);
+  const requestIdRef = { id: 10 };
+  try {
+    const id = requestIdRef.id++;
+    await sendMessage(session.postUrl, {
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name, arguments: args }
+    });
+    const res = await readMessages(session.reader, session.decoder, (m) => m.id === id, 45000);
+    if (res.error) {
+      throw new Error(`MCP tool ${name} error: ${res.error.message}`);
+    }
+    const text = res.result?.content?.[0]?.text ?? "";
+    if (res.result?.isError) {
+      throw new Error(text || `MCP tool ${name} failed`);
+    }
+    return text;
+  } finally {
+    try {
+      await session.reader.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/** 通过文章链接把公众号加进 MCP，返回 { id, name }（name 需要再调 listWechatFeeds 回填） */
+export async function addWechatFeed(sseUrl, wxsLink) {
+  const text = await invokeWechatMcpTool(sseUrl, "add_wechat_feed", { wxsLink });
+  const id = parseAddedFeedId(text);
+  if (!id) {
+    throw new Error(`MCP 未返回 feedId：${text.slice(0, 120)}`);
+  }
+  return { id, name: "" };
+}
+
+/** 删除 MCP 订阅（共享副作用，调用方需自行做确认与审计） */
+export async function deleteWechatFeed(sseUrl, feedId) {
+  await invokeWechatMcpTool(sseUrl, "delete_wechat_feed", { feedId });
+}
+
 export async function fetchArticles(source) {
   const config = parseConfig(source);
   const sseUrl = source.url;
@@ -278,7 +381,14 @@ export async function fetchArticles(source) {
         {},
         requestIdRef.id++
       );
-      for (const f of Array.isArray(feeds) ? feeds : []) {
+      // config.ownedFeedIds 是「该源归属哪些公众号」的白名单：配置了就只抓名单内的
+      // （AIBuilderHub 等新项目的公众号天然不在名单里，就不会被抓进来）；
+      // 未配置时维持旧行为（全量抓取）。
+      const visibleFeeds = filterOwnedFeeds(
+        Array.isArray(feeds) ? feeds : [],
+        config.ownedFeedIds
+      );
+      for (const f of visibleFeeds) {
         if (!f.id) continue;
         feedIds.push(f.id);
         const name = f.name || f.title || f.accountName || f.account || f.author || "";
@@ -287,7 +397,7 @@ export async function fetchArticles(source) {
     }
 
     if (feedIds.length === 0) {
-      throw new Error("No WeChat feeds found in MCP server");
+      throw new Error("No WeChat feeds found in MCP server (ownedFeedIds 为空或名单内账号均已被上游删除)");
     }
 
     // 每个公众号抓取上限：优先 config.perFeedLimit，其次全局 tracker_settings，

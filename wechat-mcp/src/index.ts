@@ -99,6 +99,39 @@ function createMcpServer(): Server {
           },
         },
         {
+          name: 'delete_wechat_feed',
+          description:
+            '删除某个公众号订阅（调用上游 wechat2rss /del/:id）。⚠️ 全局操作：所有共享该上游的项目都会失去此订阅',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              feedId: {
+                type: 'string',
+                description: '公众号 feed ID',
+              },
+            },
+            required: ['feedId'],
+          },
+        },
+        {
+          name: 'pause_wechat_feed',
+          description: '暂停或恢复某个公众号的爬取（调用上游 wechat2rss /pause/:id）',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              feedId: {
+                type: 'string',
+                description: '公众号 feed ID',
+              },
+              paused: {
+                type: 'boolean',
+                description: 'true 暂停，false 恢复',
+              },
+            },
+            required: ['feedId', 'paused'],
+          },
+        },
+        {
           name: 'get_article_fulltext',
           description: '获取单篇公众号文章的全文 HTML',
           inputSchema: {
@@ -210,6 +243,61 @@ function createMcpServer(): Server {
               {
                 type: 'text',
                 text: `公众号 ${feedId}：wechat2rss 无手动刷新接口，将按自动更新周期（平均 6h）抓取`,
+              },
+            ],
+          };
+        }
+
+        case 'delete_wechat_feed': {
+          const { feedId } = args as { feedId: string };
+          // 护栏：上游 /del/:id 对不存在的 id 不报错、会误删真实订阅（已实测），
+          // 必须先确认目标存在，否则直接拒绝。
+          const feeds = await wechat2rss.listFeeds();
+          const target = feeds.find((f) => f.id === feedId);
+          if (!target) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: `未找到 feed id 为 ${feedId} 的公众号，未执行删除`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          await wechat2rss.deleteFeed(feedId);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `公众号「${target.name}」（feed id: ${feedId}）已删除订阅。注意：这是共享订阅，所有使用该上游的项目都会失去它`,
+              },
+            ],
+          };
+        }
+
+        case 'pause_wechat_feed': {
+          const { feedId, paused } = args as { feedId: string; paused: boolean };
+          // 与 delete 同理：上游 /pause/:id 对未知 id 不报错，先验证目标存在。
+          const feeds = await wechat2rss.listFeeds();
+          const target = feeds.find((f) => f.id === feedId);
+          if (!target) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: `未找到 feed id 为 ${feedId} 的公众号，未执行${paused ? '暂停' : '恢复'}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          await wechat2rss.pauseFeed(feedId, paused);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `公众号「${target.name}」（feed id: ${feedId}）已${paused ? '暂停' : '恢复'}爬取`,
               },
             ],
           };

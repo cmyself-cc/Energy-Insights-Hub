@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { COLORS, FONT_SIZES, BORDER_RADIUS, TRANSITIONS } from "../constants/theme";
 import { backendApi } from "../utils/backendApi";
+import WechatAccountsPanel from "./WechatAccountsPanel";
+import { groupSourcesByKind, SOURCE_GROUPS } from "../utils/sourceGroups";
 
 // 行业动态没有关键词规则，信源标记为 industry 会导致其文章被全部跳过，因此不提供该选项
 const PURPOSES = [
@@ -22,6 +24,7 @@ export default function SourcesPage({ darkMode, language, onTrackerComplete }) {
   const [discoveringSubPages, setDiscoveringSubPages] = useState(false);
   const [subPageCandidates, setSubPageCandidates] = useState([]);
   const [showSubPageDialog, setShowSubPageDialog] = useState(false);
+  const [activeSourceTab, setActiveSourceTab] = useState("website");
   const languageRef = useRef(language);
   const onTrackerCompleteRef = useRef(onTrackerComplete);
   const activeRunRef = useRef(activeRun);
@@ -276,6 +279,13 @@ export default function SourcesPage({ darkMode, language, onTrackerComplete }) {
     return language === "zh" ? p.zh : p.en;
   };
 
+  const groups = groupSourcesByKind(sources);
+  const sectionTitles = {
+    website: language === "zh" ? "网站" : "Websites",
+    wechat: language === "zh" ? "微信公众号" : "WeChat Official Accounts",
+    other: language === "zh" ? "其他来源" : "Other Sources"
+  };
+
   return (
     <div>
       <div style={{
@@ -398,8 +408,48 @@ export default function SourcesPage({ darkMode, language, onTrackerComplete }) {
       {loading ? (
         <div style={{ textAlign: "center", padding: "40px", color: darkMode ? "#888" : "#aaa" }}>Loading...</div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {sources.map(source => {
+        <>
+          <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
+            {SOURCE_GROUPS.map((groupKey) => {
+              const active = activeSourceTab === groupKey;
+              return (
+                <button
+                  key={groupKey}
+                  onClick={() => setActiveSourceTab(groupKey)}
+                  style={{
+                    padding: "8px 16px",
+                    borderRadius: BORDER_RADIUS.md,
+                    border: `1px solid ${active ? COLORS.primary : border}`,
+                    background: active ? COLORS.primary : "transparent",
+                    color: active ? "#fff" : text,
+                    fontSize: FONT_SIZES.md,
+                    fontWeight: active ? 600 : 400,
+                    cursor: "pointer"
+                  }}
+                >
+                  {sectionTitles[groupKey]}（{groups[groupKey].length}）
+                </button>
+              );
+            })}
+          </div>
+          {groups[activeSourceTab].length === 0 ? (
+            <div style={{ textAlign: "center", padding: "40px", color: darkMode ? "#888" : "#aaa" }}>
+              {language === "zh" ? "该分类暂无来源" : "No sources in this category"}
+            </div>
+          ) : activeSourceTab === "wechat" ? (
+            groups.wechat.map((source) => (
+              <WechatAccountsPanel
+                key={source.id}
+                source={source}
+                darkMode={darkMode}
+                language={language}
+                showMessage={showMessage}
+                onChanged={loadSources}
+              />
+            ))
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {groups[activeSourceTab].map((source) => {
             const isEditing = editingId === source.id;
             return (
               <div key={source.id} style={{
@@ -664,13 +714,15 @@ export default function SourcesPage({ darkMode, language, onTrackerComplete }) {
                 )}
               </div>
             );
-          })}
+              })}
+            </div>
+          )}
           {sources.length === 0 && (
             <div style={{ textAlign: "center", padding: "40px", color: darkMode ? "#888" : "#aaa" }}>
               {language === "zh" ? "暂无数据来源" : "No sources yet"}
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );
